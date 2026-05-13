@@ -1,10 +1,11 @@
 import logging
+from datetime import datetime
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import ContextTypes
 from telegram.constants import ParseMode
 
 from database import Database
-from tracker import TrackingService, STATUS_EMOJI
+from tracker import TrackingService, STATUS_EMOJI, ERROR_MESSAGES
 
 logger = logging.getLogger(__name__)
 
@@ -42,12 +43,38 @@ class BotHandlers:
             "`/rastrear CÓDIGO Nome` — Salva com apelido (ex: /rastrear AA123 Tênis)\n"
             "`/minhas` — Lista suas encomendas salvas\n"
             "`/remover CÓDIGO` — Remove uma encomenda\n"
-            "`/limpar` — Remove todas as encomendas\n\n"
+            "`/limpar` — Remove todas as encomendas\n"
+            "`/status` — Verifica se as APIs estão funcionando\n\n"
             "💡 *Dica:* Você também pode enviar o código direto na conversa!\n\n"
             "📦 *Transportadoras suportadas:*\n"
             "Correios 🇧🇷, Amazon, AliExpress, Shopee, DHL, FedEx, UPS, JADLOG, Total Express e +2000 outras."
         )
         await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
+
+    # /status
+
+    async def status_cmd(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+        msg = await update.message.reply_text("🔄 Verificando APIs...")
+
+        apis = await self.tracker.check_apis()
+
+        def fmt(s: str) -> str:
+            return {
+                "ok":             "✅ Online",
+                "error":          "❌ Com problemas",
+                "timeout":        "⏱ Timeout",
+                "not_configured": "⚙️ Não configurada",
+            }.get(s, "❓ Desconhecido")
+
+        now = datetime.now().strftime("%d/%m/%Y %H:%M")
+        lines = [
+            "🛰 *Status das APIs*\n",
+            f"📬 *Correios* (SeuRastreio): {fmt(apis.get('seurastreio', 'error'))}",
+            f"🌍 *17track* (demais transportadoras): {fmt(apis.get('17track', 'error'))}",
+            f"\n🕐 Verificado em: {now}",
+        ]
+
+        await msg.edit_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
 
     # /rastrear
 
@@ -59,19 +86,18 @@ class BotHandlers:
             )
             return
 
-        code = ctx.args[0].upper().strip()
-        name = " ".join(ctx.args[1:]) if len(ctx.args) > 1 else None
+        code    = ctx.args[0].upper().strip()
+        name    = " ".join(ctx.args[1:]) if len(ctx.args) > 1 else None
         user_id = update.effective_user.id
 
         await self._do_track(update, user_id, code, name)
 
-    # Mensagem de texto (código enviado diretamente)
+    # Texto direto
 
     async def handle_text(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         text    = update.message.text.strip()
         user_id = update.effective_user.id
 
-        # Tenta identificar se parece um código de rastreamento
         if len(text) >= 8 and " " not in text:
             await self._do_track(update, user_id, text.upper(), None)
         else:
@@ -82,14 +108,7 @@ class BotHandlers:
 
     # Lógica central de rastreamento
 
-    async def _do_track(
-        self,
-        update: Update,
-        user_id: int,
-        code: str,
-        name: str | None,
-    ):
-        # Verifica limite de encomendas
+    async def _do_track(self, update, user_id, code, name):
         count = await self.db.count_user_packages(user_id)
         if count >= MAX_PACKAGES_PER_USER:
             await update.message.reply_text(
@@ -99,43 +118,33 @@ class BotHandlers:
             )
             return
 
-        msg = await update.message.reply_text("🔍 Rastreando... aguarde um momento.")
-
+        msg    = await update.message.reply_text("🔍 Rastreando... aguarde um momento.")
         result = await self.tracker.track(code)
 
-        if not result:
-            await msg.edit_text(
-                f"❌ Não encontrei informações para o código `{code}`.\n\n"
-                "Verifique se o código está correto. Objetos recém-postados "
-                "podem levar algumas horas para aparecer no sistema.",
-                parse_mode=ParseMode.MARKDOWN,
-            )
-            return
-
-        # Salva no banco
-        existing = await self.db.get_package(user_id, code)
-        if not existing:
-            last_status = result["events"][0]["description"] if result["events"] else None
-            await self.db.add_package(user_id, code, name, result.get("carrier"))
-            if last_status:
-                pkg = await self.db.get_package(user_id, code)
-                if pkg:
-                    await self.db.update_package_status(
-                        pkg["id"], last_status, result.get("status", "pending")
-                    )
-
         formatted = self.tracker.format_result(result, name)
+
+        # Só salva no banco se não houve erro
+        if not result.get("error"):
+            existing = await self.db.get_package(user_id, code)
+            if not existing:
+                await self.db.add_package(user_id, code, name, result.get("carrier"))
+                if result["events"]:
+                    pkg = await self.db.get_package(user_id, code)
+                    if pkg:
+                        await self.db.update_package_status(
+                            pkg["id"],
+                            result["events"][0]["description"],
+                            result.get("status", "pending"),
+                        )
 
         keyboard = InlineKeyboardMarkup([
             [
                 InlineKeyboardButton("🔄 Atualizar", callback_data=f"refresh:{code}"),
-                InlineKeyboardButton("🗑 Remover", callback_data=f"remove:{code}"),
+                InlineKeyboardButton("🗑 Remover",   callback_data=f"remove:{code}"),
             ]
         ])
 
-        await msg.edit_text(
-            formatted, parse_mode=ParseMode.MARKDOWN, reply_markup=keyboard
-        )
+        await msg.edit_text(formatted, parse_mode=ParseMode.MARKDOWN, reply_markup=keyboard)
 
     # /minhas
 
@@ -151,14 +160,14 @@ class BotHandlers:
             )
             return
 
-        lines = [f"📦 *Suas encomendas ({len(packages)}):*\n"]
+        lines   = [f"📦 *Suas encomendas ({len(packages)}):*\n"]
         buttons = []
 
         for pkg in packages:
-            status  = pkg.get("status", "unknown")
-            emoji   = STATUS_EMOJI.get(status, "❓")
-            label   = pkg.get("name") or pkg["code"]
-            last    = pkg.get("last_status") or "_Sem atualização_"
+            status = pkg.get("status", "unknown")
+            emoji  = STATUS_EMOJI.get(status, "❓")
+            label  = pkg.get("name") or pkg["code"]
+            last   = pkg.get("last_status") or "_Sem atualização_"
 
             lines.append(
                 f"{emoji} *{label}*\n"
@@ -206,7 +215,7 @@ class BotHandlers:
         keyboard = InlineKeyboardMarkup([
             [
                 InlineKeyboardButton("✅ Sim, limpar tudo", callback_data="clear:confirm"),
-                InlineKeyboardButton("❌ Cancelar", callback_data="clear:cancel"),
+                InlineKeyboardButton("❌ Cancelar",        callback_data="clear:cancel"),
             ]
         ])
         await update.message.reply_text(
@@ -215,7 +224,7 @@ class BotHandlers:
             reply_markup=keyboard,
         )
 
-    # Callbacks dos botões inline
+    # Callbacks
 
     async def button_callback(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         query   = update.callback_query
@@ -229,15 +238,7 @@ class BotHandlers:
             await query.edit_message_text("🔍 Atualizando...")
             result = await self.tracker.track(code)
 
-            if not result:
-                await query.edit_message_text(
-                    f"❌ Não foi possível atualizar `{code}`.",
-                    parse_mode=ParseMode.MARKDOWN,
-                )
-                return
-
-            # Atualiza status no banco
-            if result["events"]:
+            if not result.get("error") and result["events"]:
                 pkg = await self.db.get_package(user_id, code)
                 if pkg:
                     await self.db.update_package_status(
@@ -246,13 +247,13 @@ class BotHandlers:
                         result.get("status", "in_transit"),
                     )
 
-            pkg     = await self.db.get_package(user_id, code)
-            name    = pkg.get("name") if pkg else None
+            pkg       = await self.db.get_package(user_id, code)
+            name      = pkg.get("name") if pkg else None
             formatted = self.tracker.format_result(result, name)
             keyboard  = InlineKeyboardMarkup([
                 [
                     InlineKeyboardButton("🔄 Atualizar", callback_data=f"refresh:{code}"),
-                    InlineKeyboardButton("🗑 Remover", callback_data=f"remove:{code}"),
+                    InlineKeyboardButton("🗑 Remover",   callback_data=f"remove:{code}"),
                 ]
             ])
             await query.edit_message_text(
