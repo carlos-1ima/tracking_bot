@@ -8,8 +8,8 @@ class Database:
         self.db_path = db_path
 
     async def init(self):
-        # Cria as tabelas se não existirem
         async with aiosqlite.connect(self.db_path) as db:
+
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS packages (
                     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -37,8 +37,6 @@ class Database:
             """)
             await db.commit()
 
-    # Pacotes
-
     async def add_package(
         self,
         user_id: int,
@@ -46,8 +44,8 @@ class Database:
         name: Optional[str] = None,
         carrier: Optional[str] = None,
     ) -> dict:
-        # Adiciona uma nova encomenda. Retorna o registro criado
         code = code.upper().strip()
+
         async with aiosqlite.connect(self.db_path) as db:
             try:
                 await db.execute(
@@ -65,11 +63,11 @@ class Database:
                 row = await cursor.fetchone()
                 return dict(zip([c[0] for c in cursor.description], row))
             except aiosqlite.IntegrityError:
-                return None  # Já existe
+                return None
 
     async def get_user_packages(self, user_id: int) -> list:
-        # Retorna todas as encomendas de um usuário
         async with aiosqlite.connect(self.db_path) as db:
+
             cursor = await db.execute(
                 "SELECT * FROM packages WHERE user_id=? ORDER BY created_at DESC",
                 (user_id,),
@@ -79,8 +77,8 @@ class Database:
             return [dict(zip(cols, r)) for r in rows]
 
     async def get_package(self, user_id: int, code: str) -> Optional[dict]:
-        # Busca uma encomenda específica do usuário
         code = code.upper().strip()
+
         async with aiosqlite.connect(self.db_path) as db:
             cursor = await db.execute(
                 "SELECT * FROM packages WHERE user_id=? AND code=?",
@@ -92,8 +90,8 @@ class Database:
             return None
 
     async def get_all_active_packages(self) -> list:
-        # Retorna todas as encomendas não entregues (para o job automático)
         async with aiosqlite.connect(self.db_path) as db:
+
             cursor = await db.execute(
                 "SELECT * FROM packages WHERE status != 'delivered'"
             )
@@ -104,8 +102,8 @@ class Database:
     async def update_package_status(
         self, package_id: int, last_status: str, status: str
     ):
-        # Atualiza o status de uma encomenda
         async with aiosqlite.connect(self.db_path) as db:
+
             await db.execute(
                 """
                 UPDATE packages
@@ -117,8 +115,8 @@ class Database:
             await db.commit()
 
     async def remove_package(self, user_id: int, code: str) -> bool:
-        # Remove uma encomenda do usuário
         code = code.upper().strip()
+
         async with aiosqlite.connect(self.db_path) as db:
             cursor = await db.execute(
                 "DELETE FROM packages WHERE user_id=? AND code=?",
@@ -128,8 +126,8 @@ class Database:
             return cursor.rowcount > 0
 
     async def clear_user_packages(self, user_id: int) -> int:
-        # Remove todas as encomendas de um usuário
         async with aiosqlite.connect(self.db_path) as db:
+
             cursor = await db.execute(
                 "DELETE FROM packages WHERE user_id=?", (user_id,)
             )
@@ -137,8 +135,8 @@ class Database:
             return cursor.rowcount
 
     async def count_user_packages(self, user_id: int) -> int:
-        # Conta quantas encomendas o usuário tem
         async with aiosqlite.connect(self.db_path) as db:
+
             cursor = await db.execute(
                 "SELECT COUNT(*) FROM packages WHERE user_id=?", (user_id,)
             )

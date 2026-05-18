@@ -14,10 +14,8 @@ MAX_PACKAGES_PER_USER = 20
 
 class BotHandlers:
     def __init__(self, db: Database, tracker: TrackingService):
-        self.db      = db
+        self.db = db
         self.tracker = tracker
-
-    # /start
 
     async def start(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         name = update.effective_user.first_name
@@ -34,8 +32,6 @@ class BotHandlers:
         )
         await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
 
-    # /help
-
     async def help_cmd(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         text = (
             "📖 *Comandos disponíveis:*\n\n"
@@ -51,8 +47,6 @@ class BotHandlers:
         )
         await update.message.reply_text(text, parse_mode=ParseMode.MARKDOWN)
 
-    # /status
-
     async def status_cmd(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         msg = await update.message.reply_text("🔄 Verificando APIs...")
 
@@ -60,9 +54,9 @@ class BotHandlers:
 
         def fmt(s: str) -> str:
             return {
-                "ok":             "✅ Online",
-                "error":          "❌ Com problemas",
-                "timeout":        "⏱ Timeout",
+                "ok": "✅ Online",
+                "error": "❌ Com problemas",
+                "timeout": "⏱ Timeout",
                 "not_configured": "⚙️ Não configurada",
             }.get(s, "❓ Desconhecido")
 
@@ -76,8 +70,6 @@ class BotHandlers:
 
         await msg.edit_text("\n".join(lines), parse_mode=ParseMode.MARKDOWN)
 
-    # /rastrear
-
     async def track_cmd(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not ctx.args:
             await update.message.reply_text(
@@ -86,16 +78,14 @@ class BotHandlers:
             )
             return
 
-        code    = ctx.args[0].upper().strip()
-        name    = " ".join(ctx.args[1:]) if len(ctx.args) > 1 else None
+        code = ctx.args[0].upper().strip()
+        name = " ".join(ctx.args[1:]) if len(ctx.args) > 1 else None
         user_id = update.effective_user.id
 
         await self._do_track(update, user_id, code, name)
 
-    # Texto direto
-
     async def handle_text(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-        text    = update.message.text.strip()
+        text = update.message.text.strip()
         user_id = update.effective_user.id
 
         if len(text) >= 8 and " " not in text:
@@ -105,8 +95,6 @@ class BotHandlers:
                 "🤔 Não entendi. Envie um *código de rastreamento* ou use /help.",
                 parse_mode=ParseMode.MARKDOWN,
             )
-
-    # Lógica central de rastreamento
 
     async def _do_track(self, update, user_id, code, name):
         count = await self.db.count_user_packages(user_id)
@@ -118,12 +106,11 @@ class BotHandlers:
             )
             return
 
-        msg    = await update.message.reply_text("🔍 Rastreando... aguarde um momento.")
+        msg = await update.message.reply_text("🔍 Rastreando... aguarde um momento.")
         result = await self.tracker.track(code)
 
         formatted = self.tracker.format_result(result, name)
 
-        # Só salva no banco se não houve erro
         if not result.get("error"):
             existing = await self.db.get_package(user_id, code)
             if not existing:
@@ -137,19 +124,23 @@ class BotHandlers:
                             result.get("status", "pending"),
                         )
 
-        keyboard = InlineKeyboardMarkup([
+        keyboard = InlineKeyboardMarkup(
             [
-                InlineKeyboardButton("🔄 Atualizar", callback_data=f"refresh:{code}"),
-                InlineKeyboardButton("🗑 Remover",   callback_data=f"remove:{code}"),
+                [
+                    InlineKeyboardButton(
+                        "🔄 Atualizar", callback_data=f"refresh:{code}"
+                    ),
+                    InlineKeyboardButton("🗑 Remover", callback_data=f"remove:{code}"),
+                ]
             ]
-        ])
+        )
 
-        await msg.edit_text(formatted, parse_mode=ParseMode.MARKDOWN, reply_markup=keyboard)
-
-    # /minhas
+        await msg.edit_text(
+            formatted, parse_mode=ParseMode.MARKDOWN, reply_markup=keyboard
+        )
 
     async def my_packages(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-        user_id  = update.effective_user.id
+        user_id = update.effective_user.id
         packages = await self.db.get_user_packages(user_id)
 
         if not packages:
@@ -160,24 +151,26 @@ class BotHandlers:
             )
             return
 
-        lines   = [f"📦 *Suas encomendas ({len(packages)}):*\n"]
+        lines = [f"📦 *Suas encomendas ({len(packages)}):*\n"]
         buttons = []
 
         for pkg in packages:
             status = pkg.get("status", "unknown")
-            emoji  = STATUS_EMOJI.get(status, "❓")
-            label  = pkg.get("name") or pkg["code"]
-            last   = pkg.get("last_status") or "_Sem atualização_"
+            emoji = STATUS_EMOJI.get(status, "❓")
+            label = pkg.get("name") or pkg["code"]
+            last = pkg.get("last_status") or "_Sem atualização_"
 
             lines.append(
-                f"{emoji} *{label}*\n"
-                f"   `{pkg['code']}`\n"
-                f"   ↳ {last}\n"
+                f"{emoji} *{label}*\n" f"   `{pkg['code']}`\n" f"   ↳ {last}\n"
             )
-            buttons.append([
-                InlineKeyboardButton(f"🔍 {label[:20]}", callback_data=f"refresh:{pkg['code']}"),
-                InlineKeyboardButton("🗑", callback_data=f"remove:{pkg['code']}"),
-            ])
+            buttons.append(
+                [
+                    InlineKeyboardButton(
+                        f"🔍 {label[:20]}", callback_data=f"refresh:{pkg['code']}"
+                    ),
+                    InlineKeyboardButton("🗑", callback_data=f"remove:{pkg['code']}"),
+                ]
+            )
 
         keyboard = InlineKeyboardMarkup(buttons)
         await update.message.reply_text(
@@ -185,8 +178,6 @@ class BotHandlers:
             parse_mode=ParseMode.MARKDOWN,
             reply_markup=keyboard,
         )
-
-    # /remover
 
     async def remove_package(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not ctx.args:
@@ -196,7 +187,7 @@ class BotHandlers:
             )
             return
 
-        code    = ctx.args[0].upper().strip()
+        code = ctx.args[0].upper().strip()
         user_id = update.effective_user.id
         removed = await self.db.remove_package(user_id, code)
 
@@ -209,27 +200,27 @@ class BotHandlers:
                 f"❌ Encomenda `{code}` não encontrada.", parse_mode=ParseMode.MARKDOWN
             )
 
-    # /limpar
-
     async def clear_packages(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-        keyboard = InlineKeyboardMarkup([
+        keyboard = InlineKeyboardMarkup(
             [
-                InlineKeyboardButton("✅ Sim, limpar tudo", callback_data="clear:confirm"),
-                InlineKeyboardButton("❌ Cancelar",        callback_data="clear:cancel"),
+                [
+                    InlineKeyboardButton(
+                        "✅ Sim, limpar tudo", callback_data="clear:confirm"
+                    ),
+                    InlineKeyboardButton("❌ Cancelar", callback_data="clear:cancel"),
+                ]
             ]
-        ])
+        )
         await update.message.reply_text(
             "⚠️ Tem certeza que quer remover *todas* as suas encomendas?",
             parse_mode=ParseMode.MARKDOWN,
             reply_markup=keyboard,
         )
 
-    # Callbacks
-
     async def button_callback(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-        query   = update.callback_query
+        query = update.callback_query
         user_id = query.from_user.id
-        data    = query.data
+        data = query.data
 
         await query.answer()
 
@@ -247,30 +238,43 @@ class BotHandlers:
                         result.get("status", "in_transit"),
                     )
 
-            pkg       = await self.db.get_package(user_id, code)
-            name      = pkg.get("name") if pkg else None
+            pkg = await self.db.get_package(user_id, code)
+            name = pkg.get("name") if pkg else None
             formatted = self.tracker.format_result(result, name)
-            keyboard  = InlineKeyboardMarkup([
+            keyboard = InlineKeyboardMarkup(
                 [
-                    InlineKeyboardButton("🔄 Atualizar", callback_data=f"refresh:{code}"),
-                    InlineKeyboardButton("🗑 Remover",   callback_data=f"remove:{code}"),
+                    [
+                        InlineKeyboardButton(
+                            "🔄 Atualizar", callback_data=f"refresh:{code}"
+                        ),
+                        InlineKeyboardButton(
+                            "🗑 Remover", callback_data=f"remove:{code}"
+                        ),
+                    ]
                 ]
-            ])
+            )
             await query.edit_message_text(
                 formatted, parse_mode=ParseMode.MARKDOWN, reply_markup=keyboard
             )
 
         elif data.startswith("remove:"):
-            code    = data.split(":", 1)[1]
+            code = data.split(":", 1)[1]
             removed = await self.db.remove_package(user_id, code)
             if removed:
-                await query.edit_message_text(f"✅ Encomenda `{code}` removida.", parse_mode=ParseMode.MARKDOWN)
+                await query.edit_message_text(
+                    f"✅ Encomenda `{code}` removida.", parse_mode=ParseMode.MARKDOWN
+                )
             else:
-                await query.edit_message_text(f"❌ Encomenda `{code}` não encontrada.", parse_mode=ParseMode.MARKDOWN)
+                await query.edit_message_text(
+                    f"❌ Encomenda `{code}` não encontrada.",
+                    parse_mode=ParseMode.MARKDOWN,
+                )
 
         elif data == "clear:confirm":
             n = await self.db.clear_user_packages(user_id)
-            await query.edit_message_text(f"✅ *{n} encomenda(s)* removida(s).", parse_mode=ParseMode.MARKDOWN)
+            await query.edit_message_text(
+                f"✅ *{n} encomenda(s)* removida(s).", parse_mode=ParseMode.MARKDOWN
+            )
 
         elif data == "clear:cancel":
             await query.edit_message_text("❌ Operação cancelada.")
